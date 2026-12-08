@@ -1,0 +1,15 @@
+# saidas de build e testes (ficam so na maquina local)
+build/
+*.rel
+*.asm
+*.lst
+*.sym
+*.map
+*.ihx
+*.noi
+*.log
+*.COM
+*.com
+# releases .COM publicadas (RELEASE\R0.x)
+!RELEASE/**/*.COM
+!RELEASE/**/*.com

@@ -1,0 +1,1610 @@
+; FONTC128V2.MAC - versao 2 da fonte C128 (com os ajustes de 2026-11-17)
+; FONTC128.MAC - fonte do modo 80 colunas do Commodore 128 para o UFTP
+;
+; O QUE E
+;   Os 95 caracteres de 20h a 7Eh copiados da fonte que o C128 usa no modo
+;   de 80 colunas (chip VDC 8563), adaptados para celulas de 6 x 8 pontos
+;   do SCREEN 0 de 80 colunas do MSX2. Acompanham os blocos proprios do
+;   UFTP (logo, molduras, xadrez, marca), marcados abaixo como "UFTP:".
+;
+; DE ONDE VEIO
+;   ROM de caracteres do C128, 390059-01 (8 KB), metade do modo C128
+;   (offset 1000h), conjunto 2 - maiusculas/minusculas (offset 1800h).
+;   E o conjunto que o KERNAL copia para a RAM do VDC no boot (INIT80).
+;   O C128 desenha em 8 x 8 com tracos de 2 pontos, quase sempre nas
+;   colunas 1-6. Para caber em 6 pontos e manter 1 ponto de espaco entre
+;   letras (bit 2 apagado, como na CGA), cada desenho foi reduzido para 5
+;   colunas (bits 7-3): a coluna 0 vazia sai, colunas vazias a direita
+;   saem e, se ainda sobrar, duas colunas vizinhas iguais ou quase iguais
+;   viram uma so (OU). As linhas (altura) sao as da ROM, sem mudanca.
+;   Desenhos com 5 colunas ou menos na ROM ficaram identicos ao original.
+;
+; CODIGOS QUE NAO EXISTEM NO C128
+;   O PETSCII nao tem \ ^ _ ` { | } ~ (no lugar estao libra, setas e
+;   graficos). Estes 8 foram desenhados no mesmo estilo (tracos de 2
+;   pontos) e estao marcados "nao existe na ROM". @ [ ] e as letras
+;   vem dos codigos de tela 00h, 1Bh, 1Dh, 01h-1Ah (minusculas) e
+;   41h-5Ah (maiusculas) da ROM.
+;
+;
+; AJUSTES DE 2026-11-17 (experimento EXP01 do MSXTree)
+;   Alguns desenhos foram trocados para ficarem com a mesma densidade
+;   (hastes de 2 pontos) das demais letras. Origem de cada um:
+;     da FONTCGA.MAC: A  D  J  M  R  T  W  m  i
+;     desenho do usuario: N (haste grossa), Y, 1 (bandeirinha na linha 3)
+;   B e X sao iguais nas duas fontes. As demais letras sao do C128.
+;   O original ficou em FONTC128.ANTES_2026-11-17.MAC.
+;   Inclui o codigo CFh (pasta com subpastas; desenho do usuario, usado pelo MSXTree).
+;   Inclui tambem os glifos extras do MSXTree (C6h C7h D0h-D6h D8h-DAh DCh-DEh): ficam depois dos blocos UFTP e vencem os de mesmo codigo.
+;
+; COMO USAR NO UFTP
+;   Copie este arquivo para SRC\FONT.MAC e compile (MAKE). Ocupa o mesmo
+;   que a FONTCGA.MAC (95 blocos x 9 = 855 bytes de fonte).
+;   A fonte oficial 1.5 esta em FONTUFTP.MAC.
+;
+; COMO USAR EM OUTROS PROJETOS
+;   - A rotina FNTSET@ (abaixo) grava os blocos da tabela fnttab na tabela
+;     de padroes do VDP. Chame-a depois de ligar o modo de 80 colunas.
+;     Depende de SETWRT@ (GLIB do MSX-C) e do registro RG4SAV (F3E3h).
+;   - Para so a fonte C128, apague os blocos "UFTP:" (DBh, DCh, DFh,
+;     C0h-CDh, D7h, CEh) ou deixe-os se quiser molduras e logo.
+;   - Se uma tabela ja existente redefinir o mesmo codigo, o ULTIMO bloco
+;     gravado vence: a C128 fica por ultimo, como neste arquivo.
+;   - O numero de blocos (fntn) e contado pelo montador; maximo 255.
+;
+; A partir daqui vem o cabecalho original do FONT.MAC.
+;
+;
+; FONT.MAC - desenhos de caracteres do UFTP
+;
+; COMO ACRESCENTAR OU MUDAR UM CARACTERE
+;   Copie um bloco abaixo e troque o codigo e as 8 linhas.
+;   Um bloco = o codigo do caractere (00h-FFh) seguido de 8 linhas, de
+;   cima para baixo, em binario com o sufixo b; bit 7 (esquerda) a bit 0:
+;   1 = ponto aceso (cor do texto), 0 = apagado (cor do fundo).
+;   Em 80 colunas o VDP mostra so os bits 7-2 (6 pontos por caractere).
+;   O numero de blocos e contado pelo montador (fntn, no fim); nao ha
+;   contador para atualizar. Cada codigo pode aparecer uma vez so.
+;   Cada bloco ocupa 9 bytes do UFTP.COM.
+;
+; QUANDO E USADO
+;   fntset() e chamada uma vez por scinit() (UI.C), logo depois de o
+;   modo de 80 colunas ser ligado. Os desenhos valem ate o fim; na saida,
+;   scdone() chama screen(0), que recarrega a fonte da ROM.
+;   O endereco da tabela de padroes vem do registro R#4 do VDP (copia em
+;   RG4SAV, F3E3h): (R#4 & 3Fh) * 800h, 1000h em 80 colunas (a variavel
+;   TXTCGP guarda o valor de 40 colunas, 0800h, e nao serve).
+;   A escrita na VRAM usa SETWRT@ (GLIB, dentro de MLIB.REL), que deixa
+;   em C a porta de dados do VDP; os 8 bytes vao com OTIR.
+;
+; Adaptado do FONT.MAC do MPLAY4 (15/10/2026).
+;
+	.z80
+	cseg
+	public	FNTSET@
+	extrn	SETWRT@
+
+RG4SAV	equ	0F3E3h
+
+; VOID fntset(): grava todos os blocos de fnttab na tabela de padroes
+FNTSET@:
+	ld	a,fntn
+	or	a
+	ret	z
+	ld	b,a
+	ld	hl,fnttab
+fs1:	push	bc
+	ld	a,(hl)			; codigo do caractere
+	inc	hl
+	push	hl			; -> suas 8 linhas
+	ld	l,a
+	ld	h,0
+	add	hl,hl
+	add	hl,hl
+	add	hl,hl			; codigo * 8
+	ld	a,(RG4SAV)
+	and	3Fh
+	add	a,a
+	add	a,a
+	add	a,a			; byte alto de (R#4 & 3Fh) * 800h
+	add	a,h
+	ld	h,a			; HL = endereco do padrao na VRAM
+	call	SETWRT@			; C = porta de dados do VDP
+	pop	hl			; HL = linhas
+	ld	b,8
+	otir				; 8 bytes; HL vai para o proximo bloco
+	pop	bc
+	djnz	fs1
+	ret
+
+; ---------------------------------------------------------------------
+; tabela: codigo, depois 8 linhas (bit 7 = ponto da esquerda)
+; ---------------------------------------------------------------------
+fnttab:
+
+; ---- UFTP: blocos da logo e molduras (antes em UI.C) ----
+
+; ---- &HDB: bloco cheio (logo) ----
+	defb	0DBh
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+
+; ---- &HDC: metade de baixo (logo) ----
+	defb	0DCh
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+
+; ---- &HDF: metade de cima (logo) ----
+	defb	0DFh
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- &HC0: moldura: dupla horizontal ----
+	defb	0C0h
+	defb	00000000b
+	defb	00000000b
+	defb	11111100b
+	defb	00000000b
+	defb	11111100b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- &HC1: moldura: dupla vertical ----
+	defb	0C1h
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+
+; ---- &HC2: moldura: canto superior esquerdo duplo ----
+	defb	0C2h
+	defb	00000000b
+	defb	00000000b
+	defb	01111100b
+	defb	01000000b
+	defb	01011100b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+
+; ---- &HC3: moldura: canto superior direito duplo ----
+	defb	0C3h
+	defb	00000000b
+	defb	00000000b
+	defb	11110000b
+	defb	00010000b
+	defb	11010000b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+
+; ---- &HC4: moldura: canto inferior esquerdo duplo ----
+	defb	0C4h
+	defb	01010000b
+	defb	01010000b
+	defb	01011100b
+	defb	01000000b
+	defb	01111100b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- &HC5: moldura: canto inferior direito duplo ----
+	defb	0C5h
+	defb	01010000b
+	defb	01010000b
+	defb	11010000b
+	defb	00010000b
+	defb	11110000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- &HC6: moldura: dupla horizontal com descida simples ----
+	defb	0C6h
+	defb	00000000b
+	defb	00000000b
+	defb	11111100b
+	defb	00000000b
+	defb	11111100b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+
+; ---- &HC7: moldura: dupla horizontal com subida simples ----
+	defb	0C7h
+	defb	00100000b
+	defb	00100000b
+	defb	11111100b
+	defb	00000000b
+	defb	11111100b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- &HC8: moldura: simples vertical ----
+	defb	0C8h
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+
+; ---- &HC9: moldura: dupla vertical com saida a direita ----
+	defb	0C9h
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+	defb	01011100b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+
+; ---- &HCA: moldura: dupla vertical com saida a esquerda ----
+	defb	0CAh
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+	defb	11110000b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+
+; ---- &HCB: moldura: simples horizontal ----
+	defb	0CBh
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	11111100b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- &HCC: moldura: cruzamento simples ----
+	defb	0CCh
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	11111100b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+
+; ---- &HCD: moldura: simples horizontal com subida ----
+	defb	0CDh
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	11111100b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- desenhos vindos do MPLAY4 ----
+
+; ---- &HD7: xadrez fino (sombra da logo do MPLAY4) ----
+	defb	0D7h
+	defb	01010101b
+	defb	10101010b
+	defb	01010101b
+	defb	10101010b
+	defb	01010101b
+	defb	10101010b
+	defb	01010101b
+	defb	10101010b
+
+; ---- convertidos do newchar.asc do MPLAY4 (bits 7-2 = 6 pontos) ----
+
+; ---- &H5C: "\" - DESATIVADO: o UFTP usa o desenho da ROM (no Sanyo
+;      aparece como o simbolo do iene). Para ativar, tire os ";" ----
+;	defb	05Ch
+;	defb	00000000b
+;	defb	10000000b
+;	defb	01000000b
+;	defb	00100000b
+;	defb	00010000b
+;	defb	00001000b
+;	defb	00000100b
+;	defb	00000000b
+
+; ---- modelo: copie, tire os ';' e defina o codigo e as linhas ----
+;	defb	0xxh
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+;	defb	00000000b
+
+; ---- &HCE: item marcado no painel (etapa 6, XFER.C) ----
+	defb	0CEh
+	defb	00000000b
+	defb	01000000b
+	defb	01100000b
+	defb	01110000b
+	defb	01111000b
+	defb	01110000b
+	defb	01100000b
+	defb	01000000b
+
+; ---- &HCF: pasta com subpastas (MSXTree, ajuste [78]; desenho do usuario) ----
+;   cotovelo de arvore + triangulo para baixo; primeira e ultima linha em branco (nao encosta nas vizinhas).
+;   Bytes: 00 F0 10 10 FC 78 30 00. Em 80 colunas so os bits 7-2 aparecem.
+	defb	0CFh
+	defb	00000000b
+	defb	11110000b
+	defb	00010000b
+	defb	00010000b
+	defb	11111100b
+	defb	01111000b
+	defb	00110000b
+	defb	00000000b
+
+
+; ---- MSXTree: glifos extras (OVL\HELP\fontdata.c). Vencem os blocos de mesmo codigo acima (C6h, C7h, DCh) ----
+
+; &HC6: [69] C6 delimitador esquerdo de titulo em moldura DUPLA (vertical dupla com as duas horizontais chegando da esquerda); sobrescreve o C6h da FONTCGA (nao usado)
+	defb	C6h
+	defb	01010000b
+	defb	01010000b
+	defb	11010000b
+	defb	00010000b
+	defb	11010000b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+
+; &HC7: [69] C7 delimitador direito (as duas horizontais saem para a direita); sobrescreve o C7h da FONTCGA (nao usado)
+	defb	C7h
+	defb	01010000b
+	defb	01010000b
+	defb	01011100b
+	defb	01000000b
+	defb	01011100b
+	defb	01010000b
+	defb	01010000b
+	defb	01010000b
+
+; &HA5: A5 TRACINHO VERTICAL 1x4 (escala da regua da TIMELINE do MSXSAMP4) [2026-11-20, S146 #1; matriz do usuario: coluna 3, linhas 3 a 6]
+	defb	0A5h
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00010000b
+	defb	00010000b
+	defb	00010000b
+	defb	00010000b
+	defb	00000000b
+
+; &HD0: D0 losango (tag)
+	defb	D0h
+	defb	00000000b
+	defb	00110000b
+	defb	01111000b
+	defb	11111100b
+	defb	01111000b
+	defb	00110000b
+	defb	00000000b
+	defb	00000000b
+
+; &HD1: D1 canto superior esquerdo
+	defb	D1h
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00111100b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+
+; &HD2: D2 canto superior direito
+	defb	D2h
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	11100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+
+; &HD3: D3 canto inferior esquerdo
+	defb	D3h
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00111100b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; &HD4: D4 canto inferior direito
+	defb	D4h
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	11100000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; &HD5: D5 T para a direita (|-)
+	defb	D5h
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00111100b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+
+; &HD6: D6 T para a esquerda (-|)
+	defb	D6h
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	11100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+
+; &HD8: D8 T para baixo
+	defb	D8h
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	11111100b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+	defb	00100000b
+
+; &HD9: D9 trilho da barra de rolagem
+	defb	D9h
+	defb	10101000b
+	defb	01010100b
+	defb	10101000b
+	defb	01010100b
+	defb	10101000b
+	defb	01010100b
+	defb	10101000b
+	defb	01010100b
+
+; &HDA: DA cursor da barra de rolagem
+	defb	DAh
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+
+; &HDC: DC barra do logo: 4 linhas centrais cheias (vao em cima e embaixo); sobrescreve o DCh da FONTCGA
+	defb	DCh
+	defb	00000000b
+	defb	00000000b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	11111100b
+	defb	00000000b
+	defb	00000000b
+
+; &HDD: DD seta para cima: centralizada na celula (linhas 2-4; colunas 2-3 de 6 ja eram o centro)
+	defb	DDh
+	defb	00000000b
+	defb	00000000b
+	defb	00110000b
+	defb	01111000b
+	defb	11111100b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; &HDE: DE seta para baixo: centralizada (linhas 3-5)
+	defb	DEh
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	11111100b
+	defb	01111000b
+	defb	00110000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- Fonte C128 80 colunas, codigos 20h-7Eh, no FIM da tabela: vence codigos repetidos ----
+
+; ---- 20h:   (ROM: tela 20h) ----
+	defb	20h
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 21h: !  (ROM: tela 21h) ----
+	defb	21h
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00000000b
+	defb	00000000b
+	defb	00110000b
+	defb	00000000b
+
+; ---- 22h: "  (ROM: tela 22h) ----
+	defb	22h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 23h: #  (ROM: tela 23h) ----
+	defb	23h
+	defb	01010000b
+	defb	01010000b
+	defb	11111000b
+	defb	01010000b
+	defb	11111000b
+	defb	01010000b
+	defb	01010000b
+	defb	00000000b
+
+; ---- 24h: $  (ROM: tela 24h) ----
+	defb	24h
+	defb	00100000b
+	defb	01111000b
+	defb	11000000b
+	defb	01110000b
+	defb	00011000b
+	defb	11110000b
+	defb	00100000b
+	defb	00000000b
+
+; ---- 25h: %  (ROM: tela 25h) ----
+	defb	25h
+	defb	11001000b
+	defb	11011000b
+	defb	00110000b
+	defb	00100000b
+	defb	01100000b
+	defb	11011000b
+	defb	10011000b
+	defb	00000000b
+
+; ---- 26h: &  (ROM: tela 26h) ----
+	defb	26h
+	defb	01110000b
+	defb	11011000b
+	defb	01110000b
+	defb	01100000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 27h: apostrofo  (ROM: tela 27h) ----
+	defb	27h
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 28h: (  (ROM: tela 28h) ----
+	defb	28h
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	00110000b
+	defb	00011000b
+	defb	00000000b
+
+; ---- 29h: )  (ROM: tela 29h) ----
+	defb	29h
+	defb	01100000b
+	defb	00110000b
+	defb	00011000b
+	defb	00011000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 2Ah: *  (ROM: tela 2Ah) ----
+	defb	2Ah
+	defb	00000000b
+	defb	11011000b
+	defb	01110000b
+	defb	11111000b
+	defb	01110000b
+	defb	11011000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 2Bh: +  (ROM: tela 2Bh) ----
+	defb	2Bh
+	defb	00000000b
+	defb	01100000b
+	defb	01100000b
+	defb	11111000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 2Ch: ,  (ROM: tela 2Ch) ----
+	defb	2Ch
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00110000b
+	defb	00110000b
+	defb	01100000b
+
+; ---- 2Dh: -  (ROM: tela 2Dh) ----
+	defb	2Dh
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	11111000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 2Eh: .  (ROM: tela 2Eh) ----
+	defb	2Eh
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00110000b
+	defb	00110000b
+	defb	00000000b
+
+; ---- 2Fh: /  (ROM: tela 2Fh) ----
+	defb	2Fh
+	defb	00000000b
+	defb	00001000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	10000000b
+	defb	00000000b
+
+; ---- 30h: 0  (ROM: tela 30h) ----
+	defb	30h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 31h: 1  (ROM: tela 31h) ----
+	defb	31h
+	defb	01100000b
+	defb	01100000b
+	defb	11100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 32h: 2  (ROM: tela 32h) ----
+	defb	32h
+	defb	01110000b
+	defb	11011000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 33h: 3  (ROM: tela 33h) ----
+	defb	33h
+	defb	01110000b
+	defb	11011000b
+	defb	00011000b
+	defb	00110000b
+	defb	00011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 34h: 4  (ROM: tela 34h) ----
+	defb	34h
+	defb	00110000b
+	defb	01110000b
+	defb	01110000b
+	defb	10110000b
+	defb	11111000b
+	defb	00110000b
+	defb	00110000b
+	defb	00000000b
+
+; ---- 35h: 5  (ROM: tela 35h) ----
+	defb	35h
+	defb	11111000b
+	defb	11000000b
+	defb	11110000b
+	defb	00011000b
+	defb	00011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 36h: 6  (ROM: tela 36h) ----
+	defb	36h
+	defb	01110000b
+	defb	11011000b
+	defb	11000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 37h: 7  (ROM: tela 37h) ----
+	defb	37h
+	defb	11111000b
+	defb	10011000b
+	defb	00110000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 38h: 8  (ROM: tela 38h) ----
+	defb	38h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 39h: 9  (ROM: tela 39h) ----
+	defb	39h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 3Ah: :  (ROM: tela 3Ah) ----
+	defb	3Ah
+	defb	00000000b
+	defb	00000000b
+	defb	00110000b
+	defb	00000000b
+	defb	00000000b
+	defb	00110000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 3Bh: ;  (ROM: tela 3Bh) ----
+	defb	3Bh
+	defb	00000000b
+	defb	00000000b
+	defb	00110000b
+	defb	00000000b
+	defb	00000000b
+	defb	00110000b
+	defb	00110000b
+	defb	01100000b
+
+; ---- 3Ch: <  (ROM: tela 3Ch) ----
+	defb	3Ch
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	01100000b
+	defb	00110000b
+	defb	00011000b
+	defb	00000000b
+
+; ---- 3Dh: =  (ROM: tela 3Dh) ----
+	defb	3Dh
+	defb	00000000b
+	defb	00000000b
+	defb	11111000b
+	defb	00000000b
+	defb	11111000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 3Eh: >  (ROM: tela 3Eh) ----
+	defb	3Eh
+	defb	11000000b
+	defb	01100000b
+	defb	00110000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 3Fh: ?  (ROM: tela 3Fh, ajustado a mao) ----
+	defb	3Fh
+	defb	01110000b
+	defb	11011000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	00000000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 40h: @  (ROM: tela 00h) ----
+	defb	40h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11000000b
+	defb	11001000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 41h: A  (ROM: tela 41h) ----
+	defb	41h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 42h: B  (ROM: tela 42h) ----
+	defb	42h
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 43h: C  (ROM: tela 43h) ----
+	defb	43h
+	defb	01110000b
+	defb	11011000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 44h: D  (ROM: tela 44h) ----
+	defb	44h
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 45h: E  (ROM: tela 45h) ----
+	defb	45h
+	defb	11111000b
+	defb	11000000b
+	defb	11000000b
+	defb	11110000b
+	defb	11000000b
+	defb	11000000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 46h: F  (ROM: tela 46h) ----
+	defb	46h
+	defb	11111000b
+	defb	11000000b
+	defb	11000000b
+	defb	11110000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 47h: G  (ROM: tela 47h) ----
+	defb	47h
+	defb	01110000b
+	defb	11011000b
+	defb	11000000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 48h: H  (ROM: tela 48h) ----
+	defb	48h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 49h: I  (ROM: tela 49h) ----
+	defb	49h
+	defb	01111000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 4Ah: J  (ROM: tela 4Ah) ----
+	defb	4Ah
+	defb	00111000b
+	defb	00011000b
+	defb	00011000b
+	defb	00011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 4Bh: K  (ROM: tela 4Bh) ----  [2026-11-19: desenho novo do usuario (S128); antigo C8 D8 F0 E0 F0 D8 C8 00]
+	defb	4Bh
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	11100000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 4Ch: L  (ROM: tela 4Ch) ----
+	defb	4Ch
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 4Dh: M  (ROM: tela 4Dh) ----
+	defb	4Dh
+	defb	10001000b
+	defb	11011000b
+	defb	11111000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 4Eh: N  (ROM: tela 4Eh) ----
+	defb	4Eh
+	defb	11011000b
+	defb	11101000b
+	defb	11111000b
+	defb	10111000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 4Fh: O  (ROM: tela 4Fh) ----
+	defb	4Fh
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 50h: P  (ROM: tela 50h) ----
+	defb	50h
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 51h: Q  (ROM: tela 51h) ----
+	defb	51h
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00111000b
+	defb	00000000b
+
+; ---- 52h: R  (ROM: tela 52h) ----
+	defb	52h
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 53h: S  (ROM: tela 53h) ----
+	defb	53h
+	defb	01110000b
+	defb	11011000b
+	defb	11000000b
+	defb	01110000b
+	defb	00011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 54h: T  (ROM: tela 54h) ----
+	defb	54h
+	defb	11110000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 55h: U  (ROM: tela 55h) ----
+	defb	55h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 56h: V  (ROM: tela 56h) ----
+	defb	56h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00100000b
+	defb	00000000b
+
+; ---- 57h: W  (ROM: tela 57h) ----
+	defb	57h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11111000b
+	defb	11111000b
+	defb	11011000b
+	defb	10001000b
+	defb	00000000b
+
+; ---- 58h: X  (ROM: tela 58h) ----
+	defb	58h
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00100000b
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 59h: Y  (ROM: tela 59h) ----
+	defb	59h
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 5Ah: Z  (ROM: tela 5Ah) ---- Z ALTERADO em 19-nov-2026 (pedido do usuario, MSXSAMP4): linha 5 deslocada 1 px a direita e linha 6 com 2 px; antes: F8 18 30 60 C0 80 F8 00
+	defb	5Ah
+	defb	11111000b
+	defb	00011000b
+	defb	00110000b
+	defb	01100000b
+	defb	01100000b
+	defb	11000000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 5Bh: [  (ROM: tela 1Bh) ----
+	defb	5Bh
+	defb	01111000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 5Ch: \  (nao existe na ROM, desenhado no estilo) ----
+	defb	5Ch
+	defb	00000000b
+	defb	10000000b
+	defb	11000000b
+	defb	01100000b
+	defb	00110000b
+	defb	00011000b
+	defb	00001000b
+	defb	00000000b
+
+; ---- 5Dh: ]  (ROM: tela 1Dh) ----
+	defb	5Dh
+	defb	01111000b
+	defb	00011000b
+	defb	00011000b
+	defb	00011000b
+	defb	00011000b
+	defb	00011000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 5Eh: ^  (nao existe na ROM, desenhado no estilo) ----
+	defb	5Eh
+	defb	00100000b
+	defb	01110000b
+	defb	11011000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 5Fh: _  (nao existe na ROM, desenhado no estilo) ----
+	defb	5Fh
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	11111000b
+
+; ---- 60h: `  (nao existe na ROM, desenhado no estilo) ----
+	defb	60h
+	defb	01100000b
+	defb	00110000b
+	defb	00011000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- 61h: a  (ROM: tela 01h) ----
+	defb	61h
+	defb	00000000b
+	defb	00000000b
+	defb	01110000b
+	defb	00011000b
+	defb	01111000b
+	defb	11011000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 62h: b  (ROM: tela 02h) ----
+	defb	62h
+	defb	11000000b
+	defb	11000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 63h: c  (ROM: tela 03h) ----
+	defb	63h
+	defb	00000000b
+	defb	00000000b
+	defb	01110000b
+	defb	11011000b
+	defb	11000000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 64h: d  (ROM: tela 04h) ----
+	defb	64h
+	defb	00011000b
+	defb	00011000b
+	defb	01111000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 65h: e  (ROM: tela 05h) ----
+	defb	65h
+	defb	00000000b
+	defb	00000000b
+	defb	01110000b
+	defb	11011000b
+	defb	11111000b
+	defb	11000000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 66h: f  (ROM: tela 06h) ----
+	defb	66h
+	defb	00111000b
+	defb	01101000b
+	defb	01100000b
+	defb	11110000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	00000000b
+
+; ---- 67h: g  (ROM: tela 07h) ----
+	defb	67h
+	defb	00000000b
+	defb	00000000b
+	defb	01111000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00011000b
+	defb	11110000b
+
+; ---- 68h: h  (ROM: tela 08h) ----
+	defb	68h
+	defb	11000000b
+	defb	11000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 69h: i  (ROM: tela 09h) ----
+	defb	69h
+	defb	01100000b
+	defb	00000000b
+	defb	11100000b
+	defb	01100000b
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 6Ah: j  (ROM: tela 0Ah) ----
+	defb	6Ah
+	defb	00011000b
+	defb	00000000b
+	defb	00011000b
+	defb	00011000b
+	defb	00011000b
+	defb	00011000b
+	defb	11011000b
+	defb	01110000b
+
+; ---- 6Bh: k  (ROM: tela 0Bh) ----
+	defb	6Bh
+	defb	11000000b
+	defb	11000000b
+	defb	11011000b
+	defb	11110000b
+	defb	11100000b
+	defb	11110000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 6Ch: l  (ROM: tela 0Ch) ----
+	defb	6Ch
+	defb	01110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	01111000b
+	defb	00000000b
+
+; ---- 6Dh: m  (ROM: tela 0Dh) ----
+	defb	6Dh
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11111000b
+	defb	11111000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 6Eh: n  (ROM: tela 0Eh) ----
+	defb	6Eh
+	defb	00000000b
+	defb	00000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 6Fh: o  (ROM: tela 0Fh) ----
+	defb	6Fh
+	defb	00000000b
+	defb	00000000b
+	defb	01110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 70h: p  (ROM: tela 10h) ----
+	defb	70h
+	defb	00000000b
+	defb	00000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11011000b
+	defb	11110000b
+	defb	11000000b
+	defb	11000000b
+
+; ---- 71h: q  (ROM: tela 11h) ----
+	defb	71h
+	defb	00000000b
+	defb	00000000b
+	defb	01111000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00011000b
+	defb	00011000b
+
+; ---- 72h: r  (ROM: tela 12h) ----
+	defb	72h
+	defb	00000000b
+	defb	00000000b
+	defb	11110000b
+	defb	11011000b
+	defb	11000000b
+	defb	11000000b
+	defb	11000000b
+	defb	00000000b
+
+; ---- 73h: s  (ROM: tela 13h) ----
+	defb	73h
+	defb	00000000b
+	defb	00000000b
+	defb	01110000b
+	defb	11000000b
+	defb	01110000b
+	defb	00011000b
+	defb	11110000b
+	defb	00000000b
+
+; ---- 74h: t  (ROM: tela 14h) ----
+	defb	74h
+	defb	01100000b
+	defb	01100000b
+	defb	11110000b
+	defb	01100000b
+	defb	01100000b
+	defb	01111000b
+	defb	00110000b
+	defb	00000000b
+
+; ---- 75h: u  (ROM: tela 15h) ----
+	defb	75h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00000000b
+
+; ---- 76h: v  (ROM: tela 16h) ----
+	defb	76h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01110000b
+	defb	00100000b
+	defb	00000000b
+
+; ---- 77h: w  (ROM: tela 17h) ----
+	defb	77h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11111000b
+	defb	11111000b
+	defb	01110000b
+	defb	01010000b
+	defb	00000000b
+
+; ---- 78h: x  (ROM: tela 18h) ----
+	defb	78h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	01110000b
+	defb	00100000b
+	defb	01110000b
+	defb	11011000b
+	defb	00000000b
+
+; ---- 79h: y  (ROM: tela 19h) ----
+	defb	79h
+	defb	00000000b
+	defb	00000000b
+	defb	11011000b
+	defb	11011000b
+	defb	11011000b
+	defb	01111000b
+	defb	00011000b
+	defb	11110000b
+
+; ---- 7Ah: z  (ROM: tela 1Ah) ----
+	defb	7Ah
+	defb	00000000b
+	defb	00000000b
+	defb	11111000b
+	defb	00110000b
+	defb	01100000b
+	defb	11000000b
+	defb	11111000b
+	defb	00000000b
+
+; ---- 7Bh: {  (nao existe na ROM, desenhado no estilo) ----
+	defb	7Bh
+	defb	00111000b
+	defb	01100000b
+	defb	01100000b
+	defb	11000000b
+	defb	01100000b
+	defb	01100000b
+	defb	00111000b
+	defb	00000000b
+
+; ---- 7Ch: |  (nao existe na ROM, desenhado no estilo) ----
+	defb	7Ch
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00110000b
+	defb	00000000b
+
+; ---- 7Dh: }  (nao existe na ROM, desenhado no estilo) ----
+	defb	7Dh
+	defb	11100000b
+	defb	00110000b
+	defb	00110000b
+	defb	00011000b
+	defb	00110000b
+	defb	00110000b
+	defb	11100000b
+	defb	00000000b
+
+; ---- 7Eh: ~  (nao existe na ROM, desenhado no estilo) ----
+	defb	7Eh
+	defb	00000000b
+	defb	00000000b
+	defb	01001000b
+	defb	11111000b
+	defb	10110000b
+	defb	00000000b
+	defb	00000000b
+	defb	00000000b
+
+; ---- fim da fonte C128 ----
+fntend:
+fntn	equ	(fntend-fnttab)/9	; numero de blocos
+	if	((fntend-fnttab) mod 9) ne 0
+	.printx	'FONT.MAC: cada bloco precisa de 1 codigo + 8 linhas'
+	defb	fnterr			; indefinido: para a compilacao
+	endif
+
+	end
